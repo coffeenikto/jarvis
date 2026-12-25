@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Джарвис</title>
+<style>
+body{margin:0;background:#04121c;color:#e4f8ff;font:16px system-ui;padding:14px;text-align:center}
+button,input{font:inherit;color:#e4f8ff;background:#0d2839;border:1px solid #45e0ff;border-radius:20px;padding:10px 14px;margin:3px}
+#orb{width:120px;height:120px;border-radius:50%;background:radial-gradient(circle,#fff 10%,#45e0ff 25%,#04121c 70%)}
+#out{text-align:left;white-space:pre-wrap;background:#0d2839;border-radius:12px;padding:12px;min-height:120px}
+#in{width:65%}
+</style></head><body>
+<button id="orb" aria-label="Говорить"></button>
+<div><button onclick="setKey()">🔑 Ключ</button><button onclick="torch()">🔦 Фонарик</button></div>
+<div id="out">Добавьте ключ, потом спрашивайте.</div>
+<input id="in" placeholder="Вопрос"><button onclick="run(q.value)">➤</button>
+<script>
+const out=document.getElementById('out'),q=document.getElementById('in'),orb=document.getElementById('orb');
+let track,on=false,rec;
+function setKey(){const k=prompt('Ключ из aistudio.google.com/apikey');if(k)localStorage.key=k.trim()}
+function say(t){out.textContent=t;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='ru-RU';speechSynthesis.speak(u)}
+
+async function torch(){
+ try{
+  if(!track){const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});track=s.getVideoTracks()[0];await new Promise(r=>setTimeout(r,500))}
+  on=!on;await track.applyConstraints({advanced:[{torch:on}]});
+  if(!on){track.stop();track=null}
+ }catch(e){out.textContent='Вспышка недоступна: '+e.message;track=null;on=false}
+}
+
+async function run(text){
+ text=text.trim();if(!text)return;q.value='';
+ const m=text.match(/таймер\D*(\d+)/i);
+ if(m){say('Таймер на '+m[1]+' мин.');setTimeout(()=>say('Время вышло, сэр.'),m[1]*60000);return}
+ if(/фонарик/i.test(text))return torch();
+ if(!localStorage.key)return out.textContent='Сначала добавьте ключ.';
+ out.textContent='…';
+ const call=search=>fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse',{
+  method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':localStorage.key},
+  body:JSON.stringify({contents:[{role:'user',parts:[{text:'Ты Джарвис. Ответь кратко по-русски без разметки: '+text}]}],...(search&&{tools:[{google_search:{}}]})})});
+ try{
+  let r=await call(true);if(!r.ok)r=await call(false);
+  if(!r.ok)throw Error('код '+r.status);
+  const rd=r.body.getReader(),dec=new TextDecoder();let buf='',ans='';
+  for(;;){
+   const{value,done}=await rd.read();if(done)break;
+   buf+=dec.decode(value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
+   for(const l of lines)if(l.startsWith('data:')){
+    const j=JSON.parse(l.slice(5));
+    ans+=j.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('')||'';
+    out.textContent=ans;
+   }
+  }
+ }catch(e){out.textContent='Ошибка: '+e.message}
+}
+q.onkeydown=e=>{if(e.key==='Enter')run(q.value)};
+orb.onclick=()=>{
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR)return out.textContent='Откройте в Chrome.';
+ rec?.abort();rec=new SR();rec.lang='ru-RU';
+ rec.onresult=e=>run(e.results[0][0].transcript);
+ rec.onerror=e=>out.textContent='Микрофон: '+e.error;
+ rec.start();out.textContent='Слушаю…';
+};
+</script></body></html>
